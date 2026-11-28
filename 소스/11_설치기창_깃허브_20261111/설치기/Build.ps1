@@ -28,8 +28,18 @@ try {
     if (Test-Path -LiteralPath $ico) { $cargs = @(('/win32icon:' + $ico)) + $cargs }
     $buildOutput = & $csc @cargs 2>&1
     $code = $LASTEXITCODE
+    $fellBack = $false
+    $prev = Join-Path $here 'SeasonSetup_k56.cs'
+    if (($code -ne 0 -or -not (Test-Path -LiteralPath $out)) -and (Test-Path -LiteralPath $prev)) {
+        # v26k57: the new window could not be built on this PC - the previous window (k56, without the two new choices: new engine, quality kept) opens instead
+        try { [System.IO.File]::WriteAllText((Join-Path $here 'BUILD_ERROR.txt'), ('새 설치기 화면을 만들지 못해 이전 화면으로 열었습니다.' + "`r`n" + ($buildOutput -join "`r`n")), [System.Text.Encoding]::UTF8) } catch {}
+        $cargs[$cargs.Count - 1] = $prev
+        $buildOutput = & $csc @cargs 2>&1
+        $code = $LASTEXITCODE
+        $fellBack = $true
+    }
     if ($code -ne 0 -or -not (Test-Path -LiteralPath $out)) { throw ('설치기 만들기 실패(게임 파일은 바꾸지 않았습니다). 종료 코드: ' + $code + "`r`n" + ($buildOutput -join "`r`n")) }
-    $bad = Join-Path $here 'BUILD_ERROR.txt'; if (Test-Path -LiteralPath $bad) { Remove-Item -LiteralPath $bad -Force -ErrorAction SilentlyContinue }
+    $bad = Join-Path $here 'BUILD_ERROR.txt'; if ((-not $fellBack) -and (Test-Path -LiteralPath $bad)) { Remove-Item -LiteralPath $bad -Force -ErrorAction SilentlyContinue }
     $argList = @()
     if (-not [string]::IsNullOrEmpty($GameDirectory)) { $argList += @('--game', ('"' + $GameDirectory + '"')) }
     if (-not [string]::IsNullOrEmpty($AfterUpdate)) { $argList += @('--after-update', ('"' + $AfterUpdate + '"')) }

@@ -1,4 +1,4 @@
-﻿// 삼국지14 CE 계절 맵 설치기 (2026-11-11 첫 판)
+﻿// 삼국지14 CE 계절 맵 설치기 (2026-11-11 첫 판, v26k57: 그림 품질·그래픽 엔진 칸)
 //  - 사용자 PC 의 .NET Framework 4.x C# 컴파일러(csc.exe, C# 5)로 Build.ps1 이 매번 컴파일해서 실행한다.
 //  - 설치·제거는 검증된 tools\Season.ps1 / tools\Terrain26.ps1 을 그대로 부른다(게임 폴더를 -GameDir 로 넘김).
 //  - 판 번호는 game\SAN14Mods\SeasonRules\BUILD.txt 의 첫 낱말(v26k45 등)에서 읽는다. 새 판이면 창 제목·큰 제목·상태 줄이 저절로 바뀜.
@@ -241,9 +241,12 @@ sealed class Snapshot {
  public Part[] Parts = new Part[3];
  public readonly List<string[]> Coexist = new List<string[]>();   // {이름, 상태, 색(ok/mute)}
  public string LastRun = "";
+ public int Quality;          // v26k57: SAN14Mods\SeasonGfx\SeasonGfx.ini Quality (0 기본, 1 저사양)
+ public bool EngineOld;       // v26k57: 게임 폴더 d3d11.dll 이 예전 엔진(3DMigoto)
  public int Overall;   // 0 설치 안 됨, 1 이 판 그대로, 2 다른 판, 3 일부만, 4 확인 불가
 }
 static class Checker {
+ static string OldEngineSha() { string v; return Pkg.Sums.TryGetValue("support/engine_3dmigoto/d3d11.dll", out v) ? v : "?"; }
  static bool InRules(string rel) { return rel.StartsWith("SAN14Mods/", StringComparison.OrdinalIgnoreCase) || rel.Equals("SAN14_SeasonRules.dll", StringComparison.OrdinalIgnoreCase) || rel.Equals("SeasonSync.dll", StringComparison.OrdinalIgnoreCase); }
  public static Snapshot Run(string game) {
   var s = new Snapshot(); s.Game = game;
@@ -253,13 +256,25 @@ static class Checker {
   if (!GameDir.Valid(game)) { s.Overall = 4; s.Error = "게임 폴더를 찾지 못했습니다"; foreach (var p in s.Parts) { p.Status = "—"; p.Kind = 0; } return s; }
   string d; Pkg.ReadBuild(Path.Combine(game, "SAN14Mods\\SeasonRules\\BUILD.txt"), out s.InstalledVersion, out d);
   s.Marker = File.Exists(Path.Combine(game, "_SAN14_SeasonMap_installed.txt"));
+  // v26k57: 그림 품질·그래픽 엔진 (설치 때 SAN14Mods\SeasonGfx\SeasonGfx.ini 에 적은 것)
+  bool iniOld = false;
+  try {
+   string gi = Path.Combine(game, "SAN14Mods\\SeasonGfx\\SeasonGfx.ini");
+   if (File.Exists(gi)) foreach (string l in File.ReadAllLines(gi)) {
+    var m = Regex.Match(l, @"^\s*Quality\s*=\s*(\d)"); if (m.Success) s.Quality = m.Groups[1].Value == "1" ? 1 : 0;
+    if (Regex.IsMatch(l, @"^\s*Engine\s*=\s*Old", RegexOptions.IgnoreCase)) iniOld = true;
+   }
+  } catch (Exception) { }
   // 1·3: 패키지 game\ 아래 파일이 게임 폴더에 지문 그대로 있는가
   var miss = new List<string>[] { new List<string>(), null, new List<string>() };
   foreach (var kv in Pkg.Sums) {
    if (!kv.Key.StartsWith("game/", StringComparison.OrdinalIgnoreCase)) continue;
    string rel = kv.Key.Substring(5); int idx = InRules(rel) ? 2 : 0; var p = s.Parts[idx]; p.Total++;
    string path = Path.Combine(game, rel.Replace('/', '\\')); string why = null;
-   try { if (!File.Exists(path)) why = "없음"; else if (Sha.HashFile(path) != kv.Value) why = "다른 파일"; } catch (Exception e) { why = "읽기 실패(" + e.Message + ")"; }
+   try {
+    if (!File.Exists(path)) why = "없음";
+    else { string hh = Sha.HashFile(path); if (hh != kv.Value && !(rel.Equals("d3d11.dll", StringComparison.OrdinalIgnoreCase) && iniOld && hh == OldEngineSha())) why = "다른 파일"; }
+   } catch (Exception e) { why = "읽기 실패(" + e.Message + ")"; }
    if (why == null) p.Ok++; else miss[idx].Add(rel.Replace('/', '\\') + " — " + why);
   }
   foreach (int idx in new[] { 0, 2 }) {
@@ -268,6 +283,10 @@ static class Checker {
    if (miss[idx].Count > 0) { b.AppendLine(); b.AppendLine("다른 것:"); foreach (string m in miss[idx].Take(14)) b.AppendLine("  " + m); if (miss[idx].Count > 14) b.AppendLine("  … 외 " + (miss[idx].Count - 14) + "개"); }
    p.Detail = b.ToString(); SetKind(p, p.Total == 0 ? 0 : p.Ok == p.Total ? 1 : p.Ok == 0 ? 0 : 2);
   }
+  // v26k57: 예전 엔진 = 고른 기록(Engine=Old)이 있고 d3d11.dll 이 그 파일 (예전 판의 3DMigoto 는 고른 것이 아님 → 새 엔진이 처음 값)
+  try { string dl = Path.Combine(game, "d3d11.dll"); if (iniOld && File.Exists(dl) && Sha.HashFile(dl) == OldEngineSha()) s.EngineOld = true; } catch (Exception) { }
+  if (s.EngineOld) s.Quality = 0;
+  if (s.Parts[0].Kind == 1) s.Parts[0].StatusSub = s.EngineOld ? "예전 엔진" : s.Quality == 1 ? "저사양" : "기본";
   CheckTerrain(game, s.Parts[1]);
   ReadLastRun(game, s);
   // 함께 쓰는 모드 (설치 순서 상관없이 따로 작동)
@@ -424,6 +443,34 @@ static class Checker {
   string tailText = String.Join("\r\n", sess.Select(x => Korean(x)).Where(x => x != null).Distinct().Take(12).ToArray());
   g.Detail += "\r\n마지막 실행(" + when + ") 기록:\r\n" + tailText;
   r.Detail += "\r\n마지막 실행(" + when + ") 기록:\r\n" + tailText;
+  ReadEngineLog(game, s);
+ }
+ // v26k57: 새 그래픽 엔진 기록(SAN14Mods\SeasonGfx\SeasonGfx_log.txt, 게임을 켤 때마다 새로 씀)
+ static void ReadEngineLog(string game, Snapshot s) {
+  var g = s.Parts[0];
+  string gl = Path.Combine(game, "SAN14Mods\\SeasonGfx\\SeasonGfx_log.txt");
+  if (s.EngineOld || !File.Exists(gl)) return;
+  string t; try { t = Tail(gl, 65536); } catch (Exception) { return; }
+  string[] lines = t.Replace("\r\n", "\n").Split('\n');
+  bool lowAsked = t.Contains("quality low"), lowGround = t.Contains("(low shaders 2/2"), trouble = t.Contains("TROUBLE");
+  if (g.AppliedColor == Theme.Ok) g.AppliedSub = trouble ? "새 엔진: 일부 빠짐 — 설명 칸 확인" : "새 엔진 · " + (lowAsked ? (lowGround ? "저사양 그림 읽음" : "저사양 준비 중 (지금은 기본 그림)") : "기본 그림");
+  var b = new StringBuilder();
+  foreach (string line in lines) { string k = EngineKorean(line); if (k != null) b.AppendLine(k); }
+  if (b.Length > 0) g.Detail += "\r\n새 그래픽 엔진 기록 (" + File.GetLastWriteTime(gl).ToString("MM-dd HH:mm") + "):\r\n" + b.ToString();
+ }
+ static string EngineKorean(string line) {
+  string t = line; var m = Regex.Match(line, @"^\[(\d\d:\d\d:\d\d)\]\s*(.*)$"); string tm = "";
+  if (m.Success) { tm = m.Groups[1].Value + "  "; t = m.Groups[2].Value; }
+  if (t.StartsWith("SeasonGfx ")) return tm + "새 그래픽 엔진 켜짐 (그림 품질: " + (t.Contains("quality low") ? "저사양" : "기본") + ")";
+  if (t.StartsWith("resources:")) { var r = Regex.Match(t, @"season textures (\d+)/17"); return tm + "계절 그림 자료 " + (r.Success ? r.Groups[1].Value : "?") + "/17 읽음"; }
+  if (t.StartsWith("low-spec ground not made yet")) return tm + "저사양 땅 그림은 아직 만드는 중 — 그동안 기본 그림";
+  if (t.StartsWith("low-spec drops not made yet")) return tm + "저사양 빗방울은 아직 만드는 중 — 그동안 기본";
+  if (t.StartsWith("code SGX")) return tm + "자가진단: 정상 (" + t.Substring(5) + ")";
+  if (t.StartsWith("TROUBLE")) return tm + "자가진단: 문제 — " + t.Substring(t.IndexOf("code") >= 0 ? t.IndexOf("code") : 0);
+  if (t.StartsWith("swap chain wrapped")) return tm + "화면 연결됨";
+  if (t.StartsWith("Present slot")) return tm + "다른 모드가 화면 넘기기에 함께 걸림 (정상): " + t;
+  if (t.StartsWith("replacement missing") || t.StartsWith("DDS missing") || t.StartsWith("custom ")) return tm + "빠진 파일: " + t;
+  return null;
  }
  // 기록 한 줄 → 한글 요약 (모르는 줄은 null 로 빼서 영어가 보이지 않게)
  static string Korean(string line) {
@@ -756,12 +803,15 @@ sealed class MainForm : Form {
  readonly Label detailTitle = new Label(), relHead = new Label(), relTitle = new Label(), relMeta = new Label();
  readonly ListBox relList = new ListBox();
  readonly Panel coexist = new Panel();
+ readonly RadioButton qNormal = new RadioButton(), qLow = new RadioButton(), eNew = new RadioButton(), eOld = new RadioButton();   // v26k57
+ readonly Label optNote = new Label();
+ bool optLoaded;
  readonly System.Windows.Forms.Timer gameTimer = new System.Windows.Forms.Timer();
  readonly StringBuilder live = new StringBuilder();
  bool liveShown;
 
  static readonly string[] Descs = new[] {
-  "1. 사계절 지도 그림\r\n코에이 계절(봄 1~3월 · 여름 4~6월 · 가을 7~9월 · 겨울 10~12월)과 실제 도시 기온을 따라 꽃·풀·밭·단풍·눈이 바뀝니다. 하북은 눈에 덮이고 강남은 푸르게 남습니다. 비·눈 구름, 젖은 땅, 언 강, 홍수 물, 산불 자국도 그립니다.\r\n\r\n게임 폴더의 ShaderFixes·d3d11.dll(그래픽 도구)·d3dx.ini 로 들어갑니다. 2D 부대 그림 모드와 같이 쓸 수 있습니다.",
+  "1. 사계절 지도 그림\r\n코에이 계절(봄 1~3월 · 여름 4~6월 · 가을 7~9월 · 겨울 10~12월)과 실제 도시 기온을 따라 꽃·풀·밭·단풍·눈이 바뀝니다. 하북은 눈에 덮이고 강남은 푸르게 남습니다. 비·눈 구름, 젖은 땅, 언 강, 홍수 물, 산불 자국도 그립니다.\r\n\r\n게임 폴더의 ShaderFixes·d3d11.dll(계절 맵 전용 그래픽 엔진)로 들어갑니다. 2D 부대 그림 모드와 같이 쓸 수 있습니다.\r\n\r\n그림 품질(기본·저사양)과 그래픽 엔진(새·예전)은 오른쪽 위 칸에서 고르고 [설치 / 다시 맞추기]를 누릅니다. 저사양은 그래픽카드가 약한 PC용으로, 날씨·재해·계절 색은 그대로 두고 땅의 잔무늬(흙 사진 두 배율, 산꼭대기 소나무, 가까운 꽃 한 송이씩, 서량 겨울 잔무늬, 이름난 산 전용 바위 사진, 산비탈 바위 결)와 빗방울 개수만 줄입니다.",
   "2. 실제 지형 산세\r\n산·저산 칸의 산 모양과 바위·흙 사진 무늬를 실제 지형처럼 바꿉니다. 칸 판정·길·거점·길찾기는 순정과 똑같습니다.\r\n\r\n게임 0002 폴더 지형 자료의 해당 위치만 바꾸고, 원본은 같은 폴더 _TerrainVisual_Backup 에 백업합니다. [제거]하면 순정으로 돌아갑니다.",
   "3. 날씨·재해 규칙\r\n가랑비·비·폭우 / 진눈깨비·눈·눈보라 3단계, 산불·홍수·산사태·지진·가뭄, 수확이 해마다 새로 뽑힙니다. 이동·사기·병력·화계에 영향을 주고 AI 도 같은 규칙을 받습니다.\r\n\r\nSAN14_SeasonRules.dll·SeasonSync.dll·SAN14Mods\\SeasonRules 로 들어갑니다. 공용 모드 로더 없이 혼자 켜집니다.\r\n\r\n세 가지는 서로 맞물려 있어 따로 고르지 않고 [설치] 한 번에 함께 깔립니다."
  };
@@ -860,18 +910,49 @@ sealed class MainForm : Form {
   coexist.Paint += PaintCoexist;
   left.Controls.Add(coexist, 0, 1);
   t.Controls.Add(left, 0, 0);
-  var right = new TableLayoutPanel(); right.Dock = DockStyle.Fill; right.ColumnCount = 1; right.RowCount = 5; right.Margin = Padding.Empty;
+  var right = new TableLayoutPanel(); right.Dock = DockStyle.Fill; right.ColumnCount = 1; right.RowCount = 6; right.Margin = Padding.Empty;
+  right.RowStyles.Add(new RowStyle(SizeType.Absolute, 124));   // v26k57: 그림 품질 · 그래픽 엔진
   right.RowStyles.Add(new RowStyle(SizeType.Absolute, 30)); right.RowStyles.Add(new RowStyle(SizeType.Percent, 52)); right.RowStyles.Add(new RowStyle(SizeType.Absolute, 34)); right.RowStyles.Add(new RowStyle(SizeType.Percent, 48)); right.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
   var descTitle = new Label(); descTitle.Text = "설명"; descTitle.Font = Theme.UiB(10f); descTitle.Dock = DockStyle.Fill; descTitle.TextAlign = ContentAlignment.MiddleLeft; descTitle.ForeColor = Theme.Ink;
   foreach (var box in new[] { desc, detail }) { box.Multiline = true; box.ReadOnly = true; box.ScrollBars = ScrollBars.Vertical; box.Dock = DockStyle.Fill; box.BackColor = Theme.Note; box.BorderStyle = BorderStyle.FixedSingle; box.ForeColor = Theme.Ink; }
   desc.Font = Theme.Ui(10f); detail.Font = Theme.Ui(9.5f);
   detailTitle.Text = "게임 적용 확인"; detailTitle.Font = Theme.UiB(10f); detailTitle.Dock = DockStyle.Fill; detailTitle.TextAlign = ContentAlignment.BottomLeft; detailTitle.ForeColor = Theme.Ink;
   var btns = new FlowLayoutPanel(); btns.Dock = DockStyle.Fill; btns.Padding = new Padding(0, 4, 0, 0); btns.Controls.Add(logOpenBtn); btns.Controls.Add(copyBtn);
-  right.Controls.Add(descTitle, 0, 0); right.Controls.Add(desc, 0, 1); right.Controls.Add(detailTitle, 0, 2); right.Controls.Add(detail, 0, 3); right.Controls.Add(btns, 0, 4);
+  right.Controls.Add(BuildOptions(), 0, 0);
+  right.Controls.Add(descTitle, 0, 1); right.Controls.Add(desc, 0, 2); right.Controls.Add(detailTitle, 0, 3); right.Controls.Add(detail, 0, 4); right.Controls.Add(btns, 0, 5);
   t.Controls.Add(right, 1, 0);
   pageParts.Controls.Add(t);
  }
 
+ // v26k57: 그림 품질 · 그래픽 엔진 (고른 뒤 [설치 / 다시 맞추기])
+ Control BuildOptions() {
+  var card = new TableLayoutPanel(); card.Dock = DockStyle.Fill; card.ColumnCount = 1; card.RowCount = 3; card.Margin = new Padding(0, 0, 0, 10); card.Padding = new Padding(12, 8, 12, 4); card.BackColor = Theme.Card;
+  card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+  card.RowStyles.Add(new RowStyle(SizeType.Absolute, 32)); card.RowStyles.Add(new RowStyle(SizeType.Absolute, 32)); card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+  card.Controls.Add(OptRow("그림 품질", qNormal, "기본", qLow, "저사양"), 0, 0);
+  card.Controls.Add(OptRow("그래픽 엔진", eNew, "새 엔진", eOld, "예전 엔진 (3DMigoto)"), 0, 1);
+  optNote.Dock = DockStyle.Fill; optNote.ForeColor = Theme.Mute; optNote.BackColor = Theme.Card; optNote.Font = Theme.Ui(9f); optNote.AutoEllipsis = true; optNote.TextAlign = ContentAlignment.TopLeft; optNote.Margin = new Padding(0, 2, 0, 0);
+  card.Controls.Add(optNote, 0, 2);
+  card.Paint += delegate(object s, PaintEventArgs e) { using (var pen = new Pen(Theme.Line)) e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1); };
+  qNormal.Checked = true; eNew.Checked = true;
+  foreach (var rb in new[] { qNormal, qLow, eNew, eOld }) rb.CheckedChanged += delegate { ShowOptNote(); };
+  ShowOptNote();
+  return card;
+ }
+ FlowLayoutPanel OptRow(string title, RadioButton a, string at, RadioButton b, string bt) {
+  var row = new FlowLayoutPanel(); row.Dock = DockStyle.Fill; row.WrapContents = false; row.Margin = Padding.Empty; row.Padding = Padding.Empty; row.BackColor = Theme.Card;
+  var l = new Label(); l.Text = title; l.AutoSize = false; l.Width = 104; l.Height = 28; l.TextAlign = ContentAlignment.MiddleLeft; l.Font = Theme.UiB(10f); l.ForeColor = Theme.Ink; l.BackColor = Theme.Card; l.Margin = new Padding(0, 0, 4, 0);
+  row.Controls.Add(l);
+  a.Text = at; b.Text = bt;
+  foreach (var rb in new[] { a, b }) { rb.AutoSize = true; rb.Font = Theme.Ui(10f); rb.ForeColor = Theme.Ink; rb.BackColor = Theme.Card; rb.Margin = new Padding(0, 4, 16, 0); row.Controls.Add(rb); }
+  return row;
+ }
+ void ShowOptNote() {
+  qNormal.Enabled = !eOld.Checked; qLow.Enabled = !eOld.Checked;
+  if (eOld.Checked) optNote.Text = "예전 엔진 = 지금까지 쓰던 3DMigoto (문제가 생길 때 대비). 그림은 기본 품질만 됩니다.";
+  else if (qLow.Checked) optNote.Text = "저사양: 날씨·재해·계절 색 그대로, 땅 잔무늬·빗방울 수만 줄임. 처음 한 번 뒤에서 몇 분 만듭니다.";
+  else optNote.Text = "고른 뒤 [설치 / 다시 맞추기] · 몇 초면 바뀝니다 (게임은 끈 상태). 새 엔진이 더 가볍습니다.";
+ }
  void PaintCell(object sender, DataGridViewCellPaintingEventArgs e) {
   if (e.RowIndex < 0 || e.RowIndex > 2) return;
   e.PaintBackground(e.CellBounds, true);
@@ -993,7 +1074,7 @@ sealed class MainForm : Form {
   if (!GameDir.Valid(game)) add("게임 폴더를 찾지 못함 — [게임 폴더 변경…]", Theme.Bad, true);
   else if (snap == null || checking) add("확인 중…", Theme.Mute, false);
   else if (snap.Overall == 0) add("설치 안 됨", Theme.Mute, true);
-  else if (snap.Overall == 1) { add("설치됨 ", Theme.Ink, false); add(Pkg.Version, Theme.Ink, true); add(" (3/3)", Theme.Ink, false); }
+  else if (snap.Overall == 1) { add("설치됨 ", Theme.Ink, false); add(Pkg.Version, Theme.Ink, true); add(" (3/3)", Theme.Ink, false); add("  ·  그림: ", Theme.Ink, false); add(snap.EngineOld ? "기본 · 예전 엔진" : snap.Quality == 1 ? "저사양" : "기본", Theme.Ink, true); }
   else if (snap.Overall == 2) { add(snap.InstalledVersion + " 설치됨", Theme.Warn, true); add(" — [설치]를 누르면 " + Pkg.Version + "(으)로 바뀝니다", Theme.Sub, false); }
   else add("일부만 맞음 — [설치 / 다시 맞추기]로 맞추세요", Theme.Warn, true);
   add("      공개 최신: ", Theme.Ink, false);
@@ -1014,6 +1095,7 @@ sealed class MainForm : Form {
   tabs.Marks[0] = snap == null || checking ? "" : snap.Parts.Count(p => p.Kind == 1) + "/3";
   tabs.Marks[1] = newer ? "●" : ""; tabs.Invalidate(); relList.Invalidate();
   bool idle = !busy;
+  foreach (var rb in new[] { qNormal, qLow, eNew, eOld }) if (rb.Parent != null) rb.Parent.Enabled = idle;
   installBtn.Enabled = idle && GameDir.Valid(game); removeBtn.Enabled = idle && GameDir.Valid(game); updateBtn.Enabled = idle; rollbackBtn.Enabled = idle; browseBtn.Enabled = idle; refreshBtn.Enabled = idle && !checking; relGoBtn.Enabled = idle && relList.SelectedItem != null && ((Release)relList.SelectedItem).Tag != Pkg.Version;
  }
 
@@ -1023,11 +1105,18 @@ sealed class MainForm : Form {
   string g = game;
   var th = new Thread(delegate() {
    Snapshot s; try { s = Checker.Run(g); } catch (Exception e) { s = new Snapshot(); s.Overall = 4; s.Error = e.Message; for (int i = 0; i < 3; i++) { s.Parts[i] = new Part(); s.Parts[i].Status = "확인 실패"; } }
-   try { BeginInvoke(new Action(delegate { snap = s; checking = false; grid.Invalidate(); coexist.Invalidate(); ShowPartDetail(); ShowStatus(); })); } catch (Exception) { }
+   try { BeginInvoke(new Action(delegate { snap = s; checking = false; LoadOptions(); grid.Invalidate(); coexist.Invalidate(); ShowPartDetail(); ShowStatus(); })); } catch (Exception) { }
   });
   th.IsBackground = true; th.Start();
  }
 
+ void LoadOptions() {
+  if (optLoaded || snap == null || snap.Overall == 4) return;
+  optLoaded = true;
+  if (snap.EngineOld) eOld.Checked = true; else eNew.Checked = true;
+  if (snap.Quality == 1) qLow.Checked = true; else qNormal.Checked = true;
+  ShowOptNote();
+ }
  void ShowPartDetail() {
   int i = grid.CurrentRow == null ? 0 : grid.CurrentRow.Index; if (i < 0 || i > 2) i = 0;
   desc.Text = Descs[i] + (i == 0 ? "\r\n\r\n이 판: " + Pkg.Version + (Pkg.Date != "" ? " (" + Pkg.Date + ")" : "") + " — 바뀐 내용은 [업데이트] 탭에 있습니다." : "");
@@ -1099,14 +1188,16 @@ sealed class MainForm : Form {
   if (remove && ErrorBox.Ask(this, "제거", "계절 맵을 게임에서 빼고 원래대로 되돌립니다.\r\n(계절 그림·규칙 파일 삭제, 산세 자료는 백업한 순정으로 복원)\r\n\r\n세이브·다른 모드 파일은 건드리지 않습니다. 계속할까요?", new[] { "제거", "취소" }) != 0) return;
   busy = true; liveShown = true; logBox.Clear(); live.Clear(); tabs.Select(2); ShowStatus();
   string g = game; string tools = Path.Combine(Pkg.Root, "tools");
-  Say((remove ? "제거" : "설치") + " 시작 — 계절 맵 " + Pkg.Version + " / 게임 폴더: " + g);
+  string picks = optLoaded ? " -Quality " + (qLow.Checked && !eOld.Checked ? "1" : "0") + " -Engine " + (eOld.Checked ? "Old" : "New") : "";   // v26k57 (확인 전이면 지난번 고른 그대로)
+  string pickText = !optLoaded ? "그림 설정: 지난번 그대로" : "그림 품질: " + (qLow.Checked && !eOld.Checked ? "저사양" : "기본") + " · 엔진: " + (eOld.Checked ? "예전(3DMigoto)" : "새 엔진");
+  Say((remove ? "제거" : "설치") + " 시작 — 계절 맵 " + Pkg.Version + " / 게임 폴더: " + g + (remove ? "" : " / " + pickText));
   var th = new Thread(delegate() {
    string fail = null;
    try {
     if (!remove) {
      int t = RunPs(Path.Combine(tools, "Terrain26.ps1"), "-GameDir " + Q(g));
      if (t != 0) Say("=== 산 모양은 건너뜁니다 (게임 파일은 그대로). 계절 맵 설치를 계속합니다 ===");
-     int s = RunPs(Path.Combine(tools, "Season.ps1"), "-Mode Install -GameDir " + Q(g));
+     int s = RunPs(Path.Combine(tools, "Season.ps1"), "-Mode Install -GameDir " + Q(g) + picks);
      if (s != 0) fail = "계절 맵 설치가 중간에 멈췄습니다(이번에 복사한 파일은 되돌렸습니다).";
     } else {
      int s = RunPs(Path.Combine(tools, "Season.ps1"), "-Mode Uninstall -GameDir " + Q(g));

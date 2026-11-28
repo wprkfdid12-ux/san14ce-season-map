@@ -1,0 +1,47 @@
+LIBRARY d3d11.dll
+EXPORTS
+  D3DKMTCloseAdapter = SeasonSync.D3DKMTCloseAdapter
+  D3DKMTDestroyAllocation = SeasonSync.D3DKMTDestroyAllocation
+  D3DKMTDestroyContext = SeasonSync.D3DKMTDestroyContext
+  D3DKMTDestroyDevice = SeasonSync.D3DKMTDestroyDevice
+  D3DKMTDestroySynchronizationObject = SeasonSync.D3DKMTDestroySynchronizationObject
+  D3DKMTQueryAdapterInfo = SeasonSync.D3DKMTQueryAdapterInfo
+  D3DKMTSetDisplayPrivateDriverFormat = SeasonSync.D3DKMTSetDisplayPrivateDriverFormat
+  D3DKMTSignalSynchronizationObject = SeasonSync.D3DKMTSignalSynchronizationObject
+  D3DKMTUnlock = SeasonSync.D3DKMTUnlock
+  D3DKMTWaitForSynchronizationObject = SeasonSync.D3DKMTWaitForSynchronizationObject
+  OpenAdapter10 = SeasonSync.OpenAdapter10
+  OpenAdapter10_2 = SeasonSync.OpenAdapter10_2
+  D3D11CoreCreateDevice = SeasonSync.D3D11CoreCreateDevice
+  D3D11CoreCreateLayeredDevice = SeasonSync.D3D11CoreCreateLayeredDevice
+  D3D11CoreGetLayeredDeviceSize = SeasonSync.D3D11CoreGetLayeredDeviceSize
+  D3D11CoreRegisterLayers = SeasonSync.D3D11CoreRegisterLayers
+  D3D11CreateDevice
+  D3D11CreateDeviceAndSwapChain
+  D3DKMTCreateAllocation = SeasonSync.D3DKMTCreateAllocation
+  D3DKMTCreateContext = SeasonSync.D3DKMTCreateContext
+  D3DKMTCreateDevice = SeasonSync.D3DKMTCreateDevice
+  D3DKMTCreateSynchronizationObject = SeasonSync.D3DKMTCreateSynchronizationObject
+  D3DKMTEscape = SeasonSync.D3DKMTEscape
+  D3DKMTGetContextSchedulingPriority = SeasonSync.D3DKMTGetContextSchedulingPriority
+  D3DKMTGetDeviceState = SeasonSync.D3DKMTGetDeviceState
+  D3DKMTGetDisplayModeList = SeasonSync.D3DKMTGetDisplayModeList
+  D3DKMTGetMultisampleMethodList = SeasonSync.D3DKMTGetMultisampleMethodList
+  D3DKMTGetRuntimeData = SeasonSync.D3DKMTGetRuntimeData
+  D3DKMTGetSharedPrimaryHandle = SeasonSync.D3DKMTGetSharedPrimaryHandle
+  D3DKMTLock = SeasonSync.D3DKMTLock
+  D3DKMTOpenAdapterFromHdc = SeasonSync.D3DKMTOpenAdapterFromHdc
+  D3DKMTOpenResource = SeasonSync.D3DKMTOpenResource
+  D3DKMTPresent = SeasonSync.D3DKMTPresent
+  D3DKMTQueryAllocationResidency = SeasonSync.D3DKMTQueryAllocationResidency
+  D3DKMTQueryResourceInfo = SeasonSync.D3DKMTQueryResourceInfo
+  D3DKMTRender = SeasonSync.D3DKMTRender
+  D3DKMTSetAllocationPriority = SeasonSync.D3DKMTSetAllocationPriority
+  D3DKMTSetContextSchedulingPriority = SeasonSync.D3DKMTSetContextSchedulingPriority
+  D3DKMTSetDisplayMode = SeasonSync.D3DKMTSetDisplayMode
+  D3DKMTSetGammaRamp = SeasonSync.D3DKMTSetGammaRamp
+  D3DKMTSetVidPnSourceOwner = SeasonSync.D3DKMTSetVidPnSourceOwner
+  D3DKMTWaitForVerticalBlankEvent = SeasonSync.D3DKMTWaitForVerticalBlankEvent
+  SeasonGfx_Params
+  SeasonGfx_SetDate
+  SeasonGfx_Info

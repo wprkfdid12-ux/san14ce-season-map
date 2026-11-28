@@ -21,6 +21,9 @@ IMP int WINAPI WideCharToMultiByte(u32, DWORD, const u16 *, int, char *, int, co
 IMP void WINAPI ExitProcess(u32);
 IMP BOOL WINAPI DeleteFileW(const u16 *);
 IMP BOOL WINAPI CopyFileW(const u16 *, const u16 *, BOOL);
+IMP BOOL WINAPI MoveFileExW(const u16 *, const u16 *, DWORD);
+IMP BOOL WINAPI SetPriorityClass(HANDLE, DWORD);
+IMP HANDLE WINAPI GetCurrentProcess(void);
 typedef struct Blob Blob;
 typedef struct { void *qi, *addref; u32 (WINAPI *Release)(Blob *); void *(WINAPI *Ptr)(Blob *); SIZE_T (WINAPI *Size)(Blob *); } BlobVt;
 struct Blob { BlobVt *vt; };
@@ -31,6 +34,7 @@ static void wcat(u16 *d, const u16 *s) { while (*d) d++; while (*s) *d++ = *s++;
 static HANDLE lg = (HANDLE)(long long)-1;
 static void lput(const char *t, int n) { DWORD w; if (lg != (HANDLE)(long long)-1) { if (n < 0) { n = 0; while (t[n]) n++; } WriteFile(lg, t, n, &w, 0); } }
 static void lputw(const u16 *t) { char b[400]; int n = WideCharToMultiByte(65001, 0, t, -1, b, sizeof(b), 0, 0); if (n > 1) lput(b, n - 1); }
+static int g_atomic;   /* v26k57: low mode writes <bin>.tmp and renames it, so the game never reads a half-written file */
 static int build(Compile cc, const u16 *game, const u16 *src_name, const u16 *bin_name, const char *target, int custom)
 {
     static u16 src[700], bin[700]; src[0] = 0; bin[0] = 0;
@@ -49,10 +53,12 @@ static int build(Compile cc, const u16 *game, const u16 *src_name, const u16 *bi
     lputw(src_name); lput(hr < 0 || !code ? ": FAILED\r\n" : ": ok\r\n", -1);
     if (err) { if (hr < 0 || !code) { SIZE_T en = err->vt->Size(err); if (en > 6000) en = 6000; lput((const char *)err->vt->Ptr(err), (int)en); lput("\r\n", 2); } err->vt->Release(err); }
     if (hr < 0 || !code) { DeleteFileW(bin); return 0; }
-    HANDLE o = CreateFileW(bin, 0x40000000, 0, 0, 2, 0x80, 0); if (o == (HANDLE)(long long)-1) { code->vt->Release(code); return 0; }
+    static u16 tmp[720]; tmp[0] = 0; wcat(tmp, bin); if (g_atomic) wcat(tmp, L".tmp");
+    HANDLE o = CreateFileW(tmp, 0x40000000, 0, 0, 2, 0x80, 0); if (o == (HANDLE)(long long)-1) { code->vt->Release(code); return 0; }
     DWORD wr = 0; ok = WriteFile(o, code->vt->Ptr(code), (DWORD)code->vt->Size(code), &wr, 0) && SetFileTime(o, 0, 0, &ft);
     CloseHandle(o); code->vt->Release(code);
-    if (!ok) DeleteFileW(bin);
+    if (ok && g_atomic) ok = MoveFileExW(tmp, bin, 1 | 8);   /* MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH */
+    if (!ok) DeleteFileW(tmp);
     return ok;
 }
 void start(void)
@@ -62,13 +68,29 @@ void start(void)
     while (*c == ' ') c++;
     if (*c == '"') c++;
     while (*c && *c != '"' && i < 590) game[i++] = *c++;
+    if (*c == '"') c++;
+    while (*c == ' ') c++;
+    int lowmode = c[0] == 'l' && c[1] == 'o' && c[2] == 'w';    /* v26k57: SeasonShaderPrep "<game>" low */
     while (i && (game[i - 1] == ' ' || game[i - 1] == '\\')) i--;
     game[i] = 0; if (!i) ExitProcess(2);
     static u16 dll[700]; dll[0] = 0; wcat(dll, game); wcat(dll, L"\\d3dcompiler_46.dll");
-    static u16 lp[700]; lp[0] = 0; wcat(lp, game); wcat(lp, L"\\ShaderFixes\\SeasonShaderPrep_log.txt");
+    static u16 lp[700]; lp[0] = 0; wcat(lp, game); wcat(lp, lowmode ? L"\\ShaderFixes\\SeasonShaderPrep_low_log.txt" : L"\\ShaderFixes\\SeasonShaderPrep_log.txt");
     lg = CreateFileW(lp, 0x40000000, 1, 0, 2, 0x80, 0);
     void *m = LoadLibraryW(dll); if (!m) { lput("d3dcompiler_46.dll not loaded\r\n", -1); ExitProcess(3); }
     Compile cc = (Compile)GetProcAddress(m, "D3DCompile"); if (!cc) ExitProcess(4);
+    /* v26k57: the low-spec shaders only (the installer starts this in the background when 저사양 is picked; the new graphics engine
+       reads them at the next game start and uses the normal ones until then) - below normal priority, files renamed into place */
+    if (lowmode) {
+        SetPriorityClass(GetCurrentProcess(), 0x4000);           /* BELOW_NORMAL_PRIORITY_CLASS */
+        g_atomic = 1;
+        int l1 = build(cc, game, L"d3e1f71e809bac74-ps_replace_low.txt", L"d3e1f71e809bac74-ps_replace_low.bin", "ps_5_0", 0);
+        int l2 = build(cc, game, L"9addb6cb884c7a7c-ps_replace_low.txt", L"9addb6cb884c7a7c-ps_replace_low.bin", "ps_5_0", 0);
+        int l3 = build(cc, game, L"SeasonRainDropsLow.hlsl", L"SeasonRainDropsLow.vs_5_0.8000.bin", "vs_5_0", 2);
+        int l4 = build(cc, game, L"SeasonRainDropsBLow.hlsl", L"SeasonRainDropsBLow.vs_5_0.8000.bin", "vs_5_0", 2);
+        lput(l1 && l2 && l3 && l4 ? "low-spec: all made\r\n" : "low-spec: not all made (the normal shaders stay in use)\r\n", -1);
+        if (lg != (HANDLE)(long long)-1) CloseHandle(lg);
+        ExitProcess(l1 && l2 && l3 && l4 ? 0 : 7);
+    }
     /* the two big season shaders (3DMigoto's custom-shader cache), then the replaced game shaders (its replace cache) */
     int a = build(cc, game, L"SeasonTerrainNear.hlsl", L"SeasonTerrainNear.ps_5_0.8000.bin", "ps_5_0", 1);
     int b = build(cc, game, L"SeasonTerrainFar.hlsl", L"SeasonTerrainFar.ps_5_0.8000.bin", "ps_5_0", 1);

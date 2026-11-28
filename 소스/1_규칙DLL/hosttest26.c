@@ -37,6 +37,9 @@ BOOL ReleaseMutex(HANDLE h){(void)h;return 1;}
 DWORD GetCurrentProcessId(void){return 7;}
 static u8 *fake3dm; static float *ini_list;
 void*GetModuleHandleW(const u16*n){ char a[600]; u2a(n,a); if(strstr(a,"d3d11")) return fake3dm; return 0; }
+/* v26k57: SGX=1 - the graphics engine is SeasonGfx: the list comes from its export, the 3DMigoto build is not there */
+static float* WINAPI fake_sgx_params(int*n){ if(n)*n=7460; return ini_list; }
+void*GetProcAddress(void*m,const char*nm){ if(getenv("SGX")&&m==fake3dm&&!strcmp(nm,"SeasonGfx_Params")) return (void*)fake_sgx_params; return 0; }
 typedef struct { u8 *b; u64 n; u32 type; } Reg; static Reg regs[64]; static int nregs;
 static void addreg(u8*b,u64 n,u32 t){ regs[nregs].b=b; regs[nregs].n=n; regs[nregs].type=t; nregs++; for(int i=nregs-1;i>0&&regs[i].b<regs[i-1].b;i--){Reg x=regs[i];regs[i]=regs[i-1];regs[i-1]=x;} }
 SIZE_T VirtualQuery(const void*a,MBI*m,SIZE_T n){ (void)n; memset(m,0,sizeof(*m)); const u8*p=(const u8*)a;
@@ -196,7 +199,7 @@ int main(int argc,char**argv){ setvbuf(stdout,0,_IONBF,0);
  fake3dm=mmap(0,0x32b000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
  *(u32*)(fake3dm+0x3c)=0x80; *(u32*)(fake3dm+0x80)=0x4550; *(u32*)(fake3dm+0x88)=0x5c9b4a3e; *(u32*)(fake3dm+0x80+0x50)=0x32b000;
  { static const u32 RV[4]={0xf7f43,0xf7f4f,0xf7f56,0x8638f}; static const u8 BY[4][7]={{0x48,0x8b,0x15,0x9e,0x39,0x1f,0x00},{0x4c,0x8b,0x82,0xa0,0x0b,0x00,0x00},{0x4c,0x2b,0x82,0x98,0x0b,0x00,0x00},{0x48,0x8b,0x0d,0x52,0x55,0x26,0x00}}; for(int i=0;i<4;i++) memcpy(fake3dm+RV[i],BY[i],7); }
- { u8 *Gm=calloc(1,0x1000); ini_list=calloc(7460*4,4); *(u8**)(fake3dm+0x2eb8e8)=Gm; *(float**)(Gm+0xb98)=ini_list; *(float**)(Gm+0xba0)=ini_list+7460*4; ini_list[240]=7171.0f; }
+ { u8 *Gm=calloc(1,0x1000); ini_list=calloc(7460*4,4); if(!getenv("SGX")) *(u8**)(fake3dm+0x2eb8e8)=Gm; *(float**)(Gm+0xb98)=ini_list; *(float**)(Gm+0xba0)=ini_list+7460*4; ini_list[240]=7171.0f; }
  { pthread_t pt; pthread_create(&pt,0,present_thread,0); }
  if(test){ FILE*ff=fopen("/tmp/claude-0/rt/SAN14Mods/SeasonRules/SeasonRules_test.flag","w"); fputs("test",ff); fclose(ff); }
  { u8 *tb=calloc(1,0x1000); int D[8]={16,24,12,16,12,12,13,21},C[8]={600,1000,300,1200,500,1500,500,800},E[8]={400,600,300,400,300,300,500,800};

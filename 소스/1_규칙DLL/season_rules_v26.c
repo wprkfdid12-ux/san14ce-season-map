@@ -52,6 +52,7 @@ IMP void *WINAPI GetForegroundWindow(void);
 IMP DWORD WINAPI GetWindowThreadProcessId(void *, DWORD *);
 IMP DWORD WINAPI GetCurrentProcessId(void);
 IMP void *WINAPI GetModuleHandleW(const u16 *);
+IMP void *WINAPI GetProcAddress(void *, const char *);
 IMP BOOL WINAPI VirtualProtect(void *, SIZE_T, DWORD, DWORD *);
 IMP BOOL WINAPI ReadProcessMemory(HANDLE, const void *, void *, SIZE_T, SIZE_T *);
 IMP BOOL WINAPI QueryPerformanceCounter(i64 *); IMP BOOL WINAPI QueryPerformanceFrequency(i64 *);
@@ -695,8 +696,13 @@ static int dl_tries, dl_writes, dl_rearm, dl_said;
 static u8 *dl_mod; static u32 dl_bank; static volatile long dl_lock; static u64 dl_next;
 static char *phex(char *p, u64 v) { char t[20]; int n = 0; do { int k = (int)(v & 15); t[n++] = (char)(k < 10 ? '0' + k : 'a' + k - 10); v >>= 4; } while (v); *p++ = '0'; *p++ = 'x'; while (n) *p++ = t[--n]; return p; }
 static void dl_say(int bit, const char *s) { if (dl_said & bit) return; dl_said |= bit; logs(s); }
+/* v26k57: the season map's own graphics engine (SeasonGfx, the game folder's d3d11.dll in place of 3DMigoto) hands out its list
+   through an export - the same numbers at the same places (marker 7171 at L[240], the echo, the banks), no build check needed */
+typedef float *(WINAPI *DlSgxParams)(int *);
+static DlSgxParams dl_sgx;
 static float *dl_list(int need)
 {
+    if (dl_sgx) { int n = 0; float *b = dl_sgx(&n); return (b && n >= need) ? b : 0; }
     if (!dl_mod) return 0;
     u8 *G = *(u8 **)(dl_mod + 0x2eb8e8); if (!readable(G, 0xbb0)) return 0;
     float *b = *(float **)(G + 0xb98), *e = *(float **)(G + 0xba0);
@@ -744,7 +750,9 @@ static void dl_probe(void)              /* sender thread, every 2 s until decide
         while (n && p[n - 1] != '\\' && p[n - 1] != '/') n--; p[n] = 0; wcat(p, L"d3d11.dll");
         u8 *m = (u8 *)GetModuleHandleW(p); if (!m) m = (u8 *)GetModuleHandleW(L"d3d11.dll");
         if (!m) { dl_say(1, "direct: the graphics tool is not loaded yet"); return; }
-        if (!dl_check_build(m)) { dl_state = -1; vis_send = 1; return; }
+        DlSgxParams f = (DlSgxParams)GetProcAddress(m, "SeasonGfx_Params");
+        if (f) { dl_sgx = f; logs("v26k57 direct: the graphics engine is SeasonGfx (the season map's own) - its list is used through SeasonGfx_Params"); }
+        else if (!dl_check_build(m)) { dl_state = -1; vis_send = 1; return; }
         dl_mod = m;
     }
     float *L = dl_list(96);
@@ -761,6 +769,7 @@ static void dl_probe(void)              /* sender thread, every 2 s until decide
     logs("direct: link works - the map gets its disaster slots without key presses");
     dl_write(vis_val, vis_evn, 0);
 }
+static void dl_grid_early(void);    /* v26k56 */
 static void dl_tick(void)               /* sender thread */
 {
     u64 now = GetTickCount64(); if (now < dl_next) return; dl_next = now + 2000;
@@ -769,6 +778,7 @@ static void dl_tick(void)               /* sender thread */
     float *L = dl_list(96);                                       /* the graphics tool zeroes its list when it starts over: write again */
     if (!L || L[240] != 7171.0f) { dl_state = -1; vis_send = 1; logs("direct: the numbers list is gone - back to keys"); return; }
     if (L[243] != 1.0f) { dl_rearm++; logs("direct: the graphics tool started over - slots written again"); dl_write(vis_val, vis_evn, 0); weather_resend = 1; }
+    dl_grid_early();                                            /* v26k56 (below, after the engine part) */
 }
 static void vis_snapshot(void)
 {
@@ -1114,6 +1124,23 @@ static void end_event(u8 *d, Event *e)
     logs("event ended");
 }
 #include "engine_v26.inc"
+static void dl_grid_early(void)        /* sender thread, every 2 s while the direct link is up (from dl_tick) */
+{
+/* v26k56: the game's hex grid (list 3420) is on the list from the link's first tick on and follows the game - not only from
+       the first day's weather (weather_write). A map mod that makes the map bigger (맵 확장) moves the grid; until the first
+       day had passed the list still held zeroes, the winter water shader took that for 'no map mod' and drew the old map's river
+       ice by the old place's numbers all over the bigger map: white patches on a new game or a load in 9-2월 that went away with
+       the first day (user report 2026-11-20, map expansion 139a; the game's own log of that run: no day passed). The values are
+       the ones weather_write puts there; with no map mod they are the game's own, as the shaders assumed for zeroes. */
+    { float *LG = dl_list(IP_END);
+      if (LG) { float g[4]; float *q = LG + IP_GRID * 4; grid_params(g);
+          if (g[1] > 1000.0f && (q[0] != g[0] || q[1] != g[1] || q[2] != g[2] || q[3] != g[3])) {   /* (z0 is 0 until the game's own start-up has set it) */
+              while (__sync_lock_test_and_set(&dl_lock, 1)) Sleep(0);
+              for (int k = 0; k < 4; k++) q[k] = g[k];
+              __sync_lock_release(&dl_lock);
+              { char b[160], *p = b; p = pstr(p, "v26k56: the game's hex grid is on the list (x0 "); p = pint(p, (i64)g[0]); p = pstr(p, ", z0 "); p = pint(p, (i64)g[1]);
+                p = pstr(p, g[1] > 14000.0f ? ") - a map mod has moved it; the season picture follows from the first frame" : ")"); *p = 0; logs(b); } } } }
+}
 #ifdef SEASON_TEST
 static int land_ok(int c) { u8 v = vterr[c]; return v == 3 || v == 5 || v == 6; }   /* forest, hills, mountains: never bare ground */
 static int test_fire_by(u8 *d, int t, int ai)
@@ -1999,7 +2026,7 @@ static void use_version(int i)
    holds their place. Shown from its own thread, so the game goes on starting meanwhile. Never shown when everything is on. */
 #ifndef HOSTTEST
 static u16 sn_text[1400];
-static DWORD WINAPI sn_thread(void *p) { (void)p; MessageBoxW(0, sn_text, L"계절 맵 v26k55", 0x30 | 0x10000 | 0x40000); return 0; }
+static DWORD WINAPI sn_thread(void *p) { (void)p; MessageBoxW(0, sn_text, L"계절 맵 v26k57", 0x30 | 0x10000 | 0x40000); return 0; }
 static void start_notice(const char *code)
 {
     u16 *w = sn_text; const u16 *head = L"계절 맵의 일부 기능이 꺼진 채로 시작했습니다.\r\n(다른 모드가 같은 자리를 쓰고 있거나, 게임 판이 다르거나, 설치가 덜 된 경우)\r\n계절 그림은 그대로 나옵니다.\r\n\r\n아래 한 줄을 그대로 댓글로 알려 주세요 (이 창에서 Ctrl+C 를 누르면 복사됩니다):\r\n\r\n";
